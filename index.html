@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>FlightWiki · 本地代码知识库</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: #193345;
+      background: #f4f6f8;
+      font: 15px/1.65 system-ui;
+    }
+    header {
+      background: #102d3e;
+      color: white;
+      padding: 20px 5%;
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+    header b {
+      font-size: 21px;
+    }
+    header span {
+      color: #bce1e5;
+    }
+    main {
+      max-width: 1160px;
+      margin: auto;
+      padding: 4%;
+    }
+    form,
+    nav {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    input,
+    button,
+    section {
+      border-radius: 9px;
+      border: 1px solid #d6dfe6;
+      padding: 13px;
+      background: white;
+      font: inherit;
+      color: inherit;
+    }
+    input {
+      flex: 1;
+      min-width: 0;
+    }
+    button {
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    button.primary {
+      color: white;
+      background: #086a65;
+      border-color: #086a65;
+    }
+    button:hover {
+      box-shadow: 0 0 0 2px #86c5bc;
+    }
+    section {
+      padding: 22px;
+      margin: 18px 0;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font: 14px/1.75 monospace;
+      background: #eff4f6;
+      padding: 14px;
+      border-radius: 6px;
+    }
+    h1,
+    h2 {
+      line-height: 1.35;
+    }
+    summary {
+      cursor: pointer;
+      color: #087468;
+      overflow-wrap: anywhere;
+    }
+    nav {
+      flex-wrap: wrap;
+    }
+    small {
+      color: #576e80;
+    }
+    #msg {
+      color: #a33221;
+    }
+    p {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  </style>
+  <header><b>FlightWiki</b><span>本地代码知识库</span></header>
+  <main>
+    <small id="mode"></small>
+    <h1 id="title">项目</h1>
+    <form>
+      <input
+        id="q"
+        required
+        maxlength="500"
+        placeholder="输入函数名、关键词或代码问题"
+        aria-label="查询"
+      /><button class="primary">查询源码</button>
+    </form>
+    <div id="msg" role="alert"></div>
+    <div id="hits" aria-live="polite"></div>
+    <h2>项目文档</h2>
+    <nav>
+      <button id="build" class="primary">生成 Wiki</button
+      ><button id="stop" hidden>停止</button><small id="state"></small>
+    </nav>
+    <div id="pages"></div>
+  </main>
+  <script>
+    const el = (id) => document.getElementById(id);
+    function add(parent, tag, text) {
+      let n = document.createElement(tag);
+      n.textContent = text || "";
+      parent.append(n);
+      return n;
+    }
+    async function api(path, body) {
+      const r = await fetch(
+        "/api/" + path,
+        body
+          ? {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-Local": "1" },
+              body: JSON.stringify(body),
+            }
+          : {},
+      );
+      if (!r.ok) throw Error("请求失败，请检查查询内容和本地服务。");
+      return r.json();
+    }
+    async function refresh() {
+      let { name, mode, job, document: doc, stale } = await api("wiki");
+      el("mode").textContent = mode;
+      el("title").textContent = name;
+      let busy =
+        job && ["queued", "planning", "generating"].includes(job.status);
+      el("stop").hidden = !busy;
+      el("build").disabled = !!busy;
+      el("state").textContent = busy
+        ? "正在生成 " + job.pages_done + " / " + job.pages_total
+        : job?.error ||
+          (stale
+            ? "源码已变更，请重新生成"
+            : doc
+              ? doc.file_count + " 个文件 · " + doc.pages.length + " 页"
+              : "生成后可展开查看引用，查询可直接使用。");
+      el("pages").replaceChildren();
+      for (let page of doc?.pages || []) {
+        let box = add(el("pages"), "section");
+        add(box, "strong", page.title);
+        add(box, "p", page.content);
+        for (let s of page.sources) {
+          let d = add(box, "details");
+          add(d, "summary", s.file_path + " · L1–" + s.end_line);
+          add(d, "pre", s.snippet);
+        }
+      }
+      if (busy) setTimeout(() => refresh().catch(fail), 650);
+    }
+    function fail(e) {
+      el("msg").textContent = e.message;
+    }
+    for (let [id, path] of [
+      ["build", "wiki"],
+      ["stop", "stop"],
+    ])
+      el(id).onclick = () => api(path, {}).then(refresh).catch(fail);
+    document.querySelector("form").onsubmit = async (e) => {
+      e.preventDefault();
+      el("msg").textContent = "";
+      el("hits").replaceChildren();
+      try {
+        let r = await api("ask", { query: el("q").value });
+        let box = add(el("hits"), "section");
+        add(box, "p", r.answer);
+        if (r.pages.length)
+          add(box, "small", "文档线索 · " + r.pages.join(" / "));
+        for (let h of r.evidence) {
+          add(box, "strong", h.path + ":" + h.line);
+          add(box, "pre", h.text);
+        }
+      } catch (err) {
+        fail(err);
+      }
+    };
+    refresh().catch(fail);
+  </script>
+</html>
